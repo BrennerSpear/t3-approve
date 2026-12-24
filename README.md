@@ -8,6 +8,20 @@ Want to set this up? Copy this repo URL and give it to your coding agent.
 
 ![T3 Code sends only command text to the local Mac for review and Touch ID approval. T3 Approve connects directly to the destination Mac over pinned SSH.](docs/architecture.png)
 
+## What it looks like
+
+Simple `sudo` code blocks in T3 Code get a fingerprint button directly to the left of **Run in terminal**. Commands with pipes, redirects, or shell expansion stay on the regular terminal button.
+
+![T3 Code chat message showing the fingerprint button next to Run in terminal on a simple sudo block, and no fingerprint button on a piped command](docs/t3-chat-button.png)
+
+The first time you approve a command for a Mac, T3 Approve shows the destination login and exact command, then asks for that Mac’s password once to encrypt and store it in your Secure Enclave (never synced to iCloud):
+
+![First-time approval flow: review destination and command, then enter that Mac's password once to encrypt it with Touch ID](docs/first-time-setup.png)
+
+Every time after that, you confirm the command, tap Touch ID, and see the result in a local window—no password prompt and no terminal:
+
+![Subsequent approval flow: confirm host and command, tap Touch ID to unlock the local vault, and view exit status and output locally](docs/subsequent-touch-id.png)
+
 ## Setup
 
 Your agent will follow [AGENTS.md](AGENTS.md) and ask which Macs you want to enroll, which one should handle plain `sudo`, and where you open T3 Code. It will verify SSH reachability, pin each Mac's host key out-of-band, build and sign the menu bar app, and [patch your T3 Code checkout](t3code/README.md). You type each Mac's password once into the menu bar app's **Set up or test** dialog. Passwords never enter chat or T3 Code.
