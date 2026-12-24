@@ -1,0 +1,157 @@
+diff --git a/apps/web/src/components/ChatMarkdown.browser.test.tsx b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+index f39700d01c..b0fcc4d5c2 100644
+--- a/apps/web/src/components/ChatMarkdown.browser.test.tsx
++++ b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+@@ -5,7 +5,7 @@ import { AsyncResult } from "effect/reactivity";
+ import { type ReactElement } from "react";
+ import { createPortal } from "react-dom";
+ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+-import { userEvent } from "vite-plus/test/browser";
++import { page, userEvent } from "vite-plus/test/browser";
+
+ import { act, render } from "../../test/render";
+ import "../index.css";
+@@ -700,6 +700,43 @@ describe("ChatMarkdown details", () => {
+ });
+
+ describe("ChatMarkdown streaming", () => {
++  it("routes Touch ID separately from the ordinary terminal", async () => {
++    setup();
++    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
++    const request = vi
++      .spyOn(window, "fetch")
++      .mockResolvedValue(new Response(null, { status: 202 }));
++    onTestFinished(async () => {
++      agent.mockRestore();
++      request.mockRestore();
++      await page.viewport(1280, 800);
++    });
++    const terminal = vi.fn();
++    const command =
++      "ssh -t studio 'sudo /usr/bin/id -u'";
++    const block = (cmd: string) => (
++      <ChatMarkdown cwd="/tmp" text={"```bash\n" + cmd + "\n```"} onRunShellCommand={terminal} />
++    );
++    await using screen = await render(block(command));
++    const button = () => buttonsLabelled(screen.container, "Run on Mac Studio with Touch ID");
++    expect(button()).toHaveLength(1);
++    await page.viewport(1000, 420);
++    await act(async () => button()[0]!.click());
++    expect(request).toHaveBeenCalledWith(
++      "http://127.0.0.1:49583/approve",
++      expect.objectContaining({ body: command, method: "POST" }),
++    );
++    expect(terminal).not.toHaveBeenCalled();
++    await screen.rerender(block("sudo id -u"));
++    expect(buttonsLabelled(screen.container, "Run on Mac Mini with Touch ID")).toHaveLength(1);
++    await screen.rerender(block("sudo id | cat"));
++    expect(screen.container.querySelector('[aria-label*="Touch ID"]')).toBeNull();
++    agent.mockReturnValue("iPhone");
++    await page.viewport(390, 500);
++    await screen.rerender(block(command));
++    expect(button()).toHaveLength(0);
++    expect(buttonsLabelled(screen.container, "Run in terminal")).toHaveLength(1);
++  });
+   it("runs only a complete single-line shell block after a click", async () => {
+     setup();
+     const onRunShellCommand = vi.fn();
+diff --git a/apps/web/src/components/chat/MarkdownCodeBlock.tsx b/apps/web/src/components/chat/MarkdownCodeBlock.tsx
+index 032d715309..415eb66df7 100644
+--- a/apps/web/src/components/chat/MarkdownCodeBlock.tsx
++++ b/apps/web/src/components/chat/MarkdownCodeBlock.tsx
+@@ -1,5 +1,6 @@
+ import { useGT } from "gt-react";
+-import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
++import { requestTouchId, touchIdTarget } from "./touchId";
++import { FingerprintIcon, PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
+ import { toHtml } from "hast-util-to-html";
+ import React, { use, useEffect, useState, type ReactNode } from "react";
+
+@@ -183,6 +184,10 @@ export function MarkdownCodeBlock({
+     // make the rendered command differ from what the terminal would receive.
+     !/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1));
+
++  const target =
++    canRun && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2
++      ? touchIdTarget(command)
++      : null;
+   const handleCopy = () => copyToClipboard(code.endsWith("\n") ? code.slice(0, -1) : code);
+
+   const copyButton = (
+@@ -244,6 +249,22 @@ export function MarkdownCodeBlock({
+               <WrapTextIcon className="size-3" />
+             </SharedTooltipTrigger>
+           ) : null}
++          {target ? (
++            <SharedTooltipTrigger
++              label={`Run on ${target} with Touch ID`}
++              render={
++                <Button
++                  type="button"
++                  variant="ghost-muted"
++                  size="icon-xs"
++                  onClick={() => void requestTouchId(command)}
++                  aria-label={`Run on ${target} with Touch ID`}
++                />
++              }
++            >
++              <FingerprintIcon className="size-3.5" />
++            </SharedTooltipTrigger>
++          ) : null}
+           {canRun ? (
+             <SharedTooltipTrigger
+               label={gt`Run in terminal`}
+diff --git a/apps/web/src/components/chat/touchId.ts b/apps/web/src/components/chat/touchId.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/components/chat/touchId.ts
+@@ -0,0 +1,49 @@
++import { toastManager } from "../ui/toast";
++
++// Match config.json. Only the native helper needs logins and SSH keys.
++const targets = new Map([
++  ["mini", "Mac Mini"],
++  ["studio", "Mac Studio"],
++]);
++const defaultTarget = "mini";
++
++// Match the native parser. The Mac independently checks and displays every request.
++export function touchIdTarget(command: string) {
++  if (command.length > 360 || /[^\x20-\x7e]/.test(command)) return null;
++  const remote = /^ssh (?:-tt? )?([a-z][a-z0-9_-]{0,39}) (['"]?)(.+)\2$/.exec(command);
++  const text = remote?.[3] ?? command;
++  if (
++    !/^sudo (?:\/[A-Za-z0-9_./:@%+=,-]*|id|whoami|ls|launchctl|pmset|defaults|softwareupdate|systemsetup)(?: +[A-Za-z0-9_./:@%+=,-]+)*$/.test(
++      text,
++    )
++  )
++    return null;
++  return targets.get(remote?.[1] ?? defaultTarget) ?? null;
++}
++
++export async function requestTouchId(command: string) {
++  try {
++    const response = await fetch("http://127.0.0.1:49583/approve", {
++      method: "POST",
++      headers: { "X-T3-Approve": "1" },
++      body: command,
++      credentials: "omit",
++      redirect: "error",
++      referrerPolicy: "no-referrer",
++      signal: AbortSignal.timeout(5000),
++    });
++    if (response.status === 409) {
++      toastManager.add({ type: "error", title: "Finish the current T3 Approve request first" });
++      return;
++    }
++    if (response.status !== 202) throw new Error("Request declined");
++    toastManager.add({ type: "info", title: "Review the command in T3 Approve on your Mac" });
++  } catch {
++    toastManager.add({
++      type: "error",
++      title: "Couldn’t reach T3 Approve",
++      description:
++        "Open T3 Approve on your Mac and allow local network access, then try again.",
++    });
++  }
++}

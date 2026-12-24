@@ -1,0 +1,7 @@
+{
+  "targets": [
+    {"id":"mini", "name":"Mac Mini", "login":"alice@mac-mini.local", "default":true, "identityFile":"~/.ssh/id_ed25519"},
+    {"id":"studio", "name":"Mac Studio", "login":"alice@mac-studio.local"}
+  ],
+  "allowedOrigins": ["t3code://app", "http://localhost:5734", "http://127.0.0.1:5734"]
+}
