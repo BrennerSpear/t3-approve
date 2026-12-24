@@ -1,11 +1,11 @@
 # Set up T3 Approve
 
-Work on the Mac where the user reads T3 Code. Keep private keys, passwords and biometric actions with the user. Never collect passwords in chat, record enrollment, automate approval or commit local configuration.
+Run these steps on the Mac where the user opens T3 Code. Never print private key contents, ask for passwords in chat, record or automate enrollment/Touch ID dialogs, or commit `config.json` or `known_hosts`.
 
-1. Confirm macOS, enrolled Touch ID, Secure Enclave support and a logged-in GUI session. Check `xcode-select -p` and `swiftc --version`. Identify the T3 checkout and origin, target accounts, reachable DNS names, SSH identities and preferred default. Confirm Remote Login and sudo access on the targets.
-2. Copy `config.example.json` to `config.json` if absent. Use unique lowercase IDs, distinct display names, explicit user@host logins and exactly one default. The identity defaults to `~/.ssh/id_ed25519`. Keep only required origins, with no paths or trailing slash. Use HTTPS for non-loopback web clients.
-3. For each destination set `host`, `login` and `key` to its hostname, full login and expanded identity path. Collect candidate keys with `ssh-keyscan -t ed25519 "$host"`. Compare the SHA256 fingerprint from `ssh-keyscan -t ed25519 "$host" | ssh-keygen -lf -` against `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the target via an independently trusted channel. Verify the **actual saved lines** with `ssh-keygen -lf known_hosts` before connecting. Follow `known_hosts.example` and retain only verified lines. Stop on any mismatch.
-4. Verify each key with the same restrictions as the app. Do not weaken pinning or remove a key passphrase to make this work.
+1. Confirm macOS in a logged-in GUI session with Touch ID enrolled, `xcode-select -p`, and `swiftc --version`. Inspect local T3 checkouts and `~/.ssh/` first, then ask the user which target Macs to enroll, which one should handle plain `sudo`, their `user@host` logins, and which T3 app or web origin they use. Confirm Remote Login and `sudo` access on each target.
+2. Copy `config.example.json` to `config.json` if absent. Use unique lowercase `id` values, distinct `name` labels, explicit `user@host` `login` strings, and `default: true` on exactly one target (`identityFile` defaults to `~/.ssh/id_ed25519`). List only required origins in `allowedOrigins`, with no paths or trailing slash, and require HTTPS for non-loopback web origins.
+3. For each target, set shell variables `host`, `login`, and `key` (expanded key path). Fetch candidate keys with `ssh-keyscan -t ed25519 "$host"` and compare `ssh-keyscan -t ed25519 "$host" | ssh-keygen -lf -` against `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the target over an independently trusted channel. Follow `known_hosts.example`, save only verified lines to `known_hosts`, and verify the saved file with `ssh-keygen -lf known_hosts` before connecting. Stop on any mismatch.
+4. Test each SSH key under the exact restrictions the helper uses. Do not weaken host pinning or strip a passphrase from an existing key to make this pass.
 
    ```sh
    ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none \
@@ -13,7 +13,7 @@ Work on the Mac where the user reads T3 Code. Keep private keys, passwords and b
      -oUserKnownHostsFile=known_hosts -i "$key" "$login" /usr/bin/id -un
    ```
 
-5. Run the offline checks from this directory.
+5. Run the offline build and parser/config tests from this directory.
 
    ```sh
    work=$(mktemp -d)
@@ -24,9 +24,9 @@ Work on the Mac where the user reads T3 Code. Keep private keys, passwords and b
    rmdir "$work"
    ```
 
-6. Check `security find-identity -v -p codesigning`. The installer automatically selects a single Developer ID Application or Apple Development identity. If ambiguous, export `SIGN_IDENTITY` with its exact name or certificate hash. If missing, help the user set up signing in Xcode. This installer requires a real certificate and rejects ad hoc signing. Compilation alone cannot verify biometric key use.
-7. For an authorized install, run `bash install.sh` as the GUI user. It signs the app in `~/Applications` and registers a login agent under `~/Library/LaunchAgents`. Keep `BUNDLE_ID` stable (default `com.t3approve.helper`). Reinstall after changing pins or config. Verify the signature with `codesign --verify --strict "$HOME/Applications/T3 Approve.app"` and check `lsof -nP -iTCP:49583 -sTCP:LISTEN` for the helper on IPv4 loopback only.
-8. Follow [the patch guide](t3code/README.md). Keep IDs, names and default synchronized. Verify frontend tests with mocked fetch before live use.
-9. Ask the user to choose **Set up or test** for each Mac in the fingerprint menu. They verify the login and `sudo /usr/bin/id -u`, enter that target’s password privately and use Touch ID. Expect exit 0 and output 0. Let them test the same command from chat. Report any unverified steps.
+6. Check `security find-identity -v -p codesigning`. `install.sh` auto-selects a single `Developer ID Application` or `Apple Development` certificate; if multiple exist, export `SIGN_IDENTITY` with the chosen certificate hash or exact name, and if none exist, help the user add signing in Xcode. `install.sh` requires a real Apple certificate and rejects ad-hoc signing (`-`) because macOS blocks ad-hoc binaries from Touch ID–gated Secure Enclave keys (compiling alone does not test this).
+7. Once the user confirms, run `bash install.sh` as the logged-in GUI user. It installs the signed app to `~/Applications/T3 Approve.app` and loads a LaunchAgent in `~/Library/LaunchAgents`. Keep `BUNDLE_ID` stable (default `com.t3approve.helper`) and re-run `install.sh` after changing `config.json` or `known_hosts`. Verify the signature with `codesign --verify --strict "$HOME/Applications/T3 Approve.app"` and confirm `lsof -nP -iTCP:49583 -sTCP:LISTEN` binds to IPv4 loopback (`127.0.0.1`) only.
+8. Patch T3 Code following [t3code/README.md](t3code/README.md), matching `targets` and `defaultTarget` in `touchId.ts` to `config.json`, and pass the web typecheck and `ChatMarkdown` browser test before restarting the frontend.
+9. Have the user click the menu bar fingerprint icon and run **Set up or test \<Mac\>…** for each target to confirm the login and `sudo /usr/bin/id -u`, enter that Mac's password privately, and approve with Touch ID (expect `Exit 0` and `0`). Then have them test the fingerprint button on a `sudo` block in T3 Code chat. Report any unverified steps.
 
-To uninstall, have the user forget each target first. Run `launchctl bootout "gui/$(id -u)/${BUNDLE_ID:-com.t3approve.helper}"`, move the matching plist and app to Trash, and revert only the frontend changes made for this integration.
+To uninstall, have the user click **Forget** for each Mac in the menu bar icon first. Then run `launchctl bootout "gui/$(id -u)/${BUNDLE_ID:-com.t3approve.helper}"`, move the LaunchAgent plist and `~/Applications/T3 Approve.app` to Trash, and revert the three patched frontend files.

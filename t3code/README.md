@@ -1,15 +1,15 @@
 # Add the fingerprint button
 
-Use a clean branch of [pingdotgg/t3code](https://github.com/pingdotgg/t3code). Set `PATCH` to the absolute path of [touch-id-remote-sudo.patch](touch-id-remote-sudo.patch) and run from the T3 Code root.
+Start from a clean branch of [pingdotgg/t3code](https://github.com/pingdotgg/t3code). Point `PATCH` at [touch-id-remote-sudo.patch](touch-id-remote-sudo.patch) and apply it from the T3 Code root:
 
 ```sh
 git apply --check "$PATCH" && git apply "$PATCH"
 ```
 
-The patch was checked against the source tree at `f618713a2d`. If upstream has moved, port the three changes under `apps/web/src/components/` by hand.
+Built against `pingdotgg/t3code` commit `f618713a2d`. If upstream has moved, port these three files under `apps/web/src/components/`:
 
-- `chat/touchId.ts` matches simple commands and posts them to loopback. Edit `targets` and `defaultTarget` at the top to match your helper IDs and names. Keep SSH details out of the frontend.
-- `chat/MarkdownCodeBlock.tsx` adds the macOS fingerprint button next to Run. Keep the normal terminal action independent.
-- `ChatMarkdown.browser.test.tsx` mocks fetch and checks routing, labels, unsafe syntax and mobile behavior. Update example targets and labels if you customize the map.
+- `chat/touchId.ts` — detects simple `sudo` and `ssh <target> sudo` commands and `POST`s the raw command text to `http://127.0.0.1:49583/approve`. Edit `targets` and `defaultTarget` to match `config.json` (only IDs and display names live here; logins and SSH keys stay in the native helper).
+- `chat/MarkdownCodeBlock.tsx` — renders the fingerprint button left of **Run** on macOS desktop while leaving **Run in terminal** untouched for pipes, redirects, and interactive shells.
+- `ChatMarkdown.browser.test.tsx` — mocks `fetch` to cover target routing, button labels, rejected shell syntax, and mobile hiding. Update expected target names if you customized `targets`.
 
-Run the checkout’s web type checks and browser test for ChatMarkdown, then rebuild and restart the frontend you use. Check that its exact origin is allowed in the helper. The native parser and dialog remain authoritative.
+Run the web typecheck and `ChatMarkdown` browser test, confirm your frontend's exact origin (`t3code://app` or web URL) is listed in `config.json`'s `allowedOrigins`, then rebuild and restart T3 Code. The frontend check only controls button visibility; T3 Approve re-parses every command natively before showing the Touch ID prompt.

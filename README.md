@@ -1,25 +1,27 @@
 # T3 Approve
 
+Approve simple remote `sudo` commands in T3 Code with Touch ID on your Mac.
+
+Click the fingerprint button left of **Run**, verify the destination Mac and command in a native macOS window, and touch the sensor. T3 Approve decrypts that Mac's saved password via the Secure Enclave, sends it directly over pinned SSH, and shows the exit status and output in a local window. T3 Code sees neither your password nor the output.
+
 Want to set this up? Copy this repo URL and give it to your coding agent.
 
-Use Touch ID on your Mac to run a single administrator command on another Mac from T3 Code. Click the fingerprint beside a command, check the destination and command in the native window, then touch the sensor. The result appears on your Mac.
-
-![T3 Code sends a command to the local Mac for review and biometric approval. The helper connects directly to the destination over SSH.](docs/architecture.png)
+![T3 Code sends only command text to the local Mac for review and Touch ID approval. T3 Approve connects directly to the destination Mac over pinned SSH.](docs/architecture.png)
 
 ## Setup
 
-Your agent will ask which Macs you use, which one should handle plain `sudo`, and where you open T3 Code. It will check SSH access, help you verify each Mac’s identity, install the menu bar app and [patch your T3 Code checkout](t3code/README.md). You enter each password yourself in the fingerprint menu’s **Set up or test** window. Keep passwords out of chat.
+Your agent will follow [AGENTS.md](AGENTS.md) and ask which Macs you want to enroll, which one should handle plain `sudo`, and where you open T3 Code. It will verify SSH reachability, pin each Mac's host key out-of-band, build and sign the menu bar app, and [patch your T3 Code checkout](t3code/README.md). You type each Mac's password once into the menu bar app's **Set up or test** dialog. Passwords never enter chat or T3 Code.
 
-You need Touch ID, a Secure Enclave, Swift build tools, an SSH key usable without prompts or an agent, and a target account with sudo access. The installer requires an Apple Development or Developer ID Application certificate. See [setup instructions](AGENTS.md).
+You need a Mac with Touch ID, Xcode command-line tools (`swiftc`), a passphrase-free SSH key on disk (the helper disables `ssh-agent`), target accounts with Remote Login and `sudo` access, and an **Apple Development** or **Developer ID Application** signing certificate (macOS blocks ad-hoc-signed binaries from Touch ID–protected Secure Enclave keys).
 
-With the example configuration, `sudo id -u` runs on the Mini and `ssh studio sudo id -u` runs on the Studio. Each runs in a fresh session without a terminal. A successful test shows exit status 0 and output 0.
+Plain `sudo` commands (like `sudo id -u`) route to your default Mac; `ssh <target> sudo ...` commands (like `ssh studio sudo id -u` in `config.example.json`) route to that named Mac. Each runs in a fresh non-interactive SSH session without a terminal. A working test returns `Exit 0` and `0`.
 
 ## What you trust
 
-- The helper accepts requests on `127.0.0.1:49583`. Origin checks limit browser pages. Local software can forge headers and trigger a prompt. Cancel unexpected requests.
-- Read the resolved command and login before approving. The parser restricts syntax, but any absolute executable can run as root. An interpreter can execute code and a script can change after review.
-- Each password is encrypted with AES-GCM using a key derived through P-256 key agreement and HKDF. The Secure Enclave private key requires the current biometric set. Encrypted records stay in `~/Library/Application Support/T3 Approve/`. The helper does no iCloud syncing.
-- **The target Mac receives its own password over SSH.** The helper checks the pinned host key and waits for a fresh sudo prompt marker. A compromised destination can capture the password. Trust both Macs, the helper build and the SSH keys.
-- T3 receives a request status only. Acceptance means a review was queued. The helper clears its mutable password buffers, but system frameworks may hold other copies.
+- T3 Approve listens on `127.0.0.1:49583` and checks `Origin` plus `X-T3-Approve: 1` to block random browser tabs. Any local process on your Mac can forge HTTP headers to pop a prompt, so the native review dialog and Touch ID remain the real gate.
+- The command parser blocks pipes, redirects, quotes, shell expansion, `sudo` flags, and relative paths outside eight built-in system tools (`id`, `whoami`, `ls`, `launchctl`, `pmset`, `defaults`, `softwareupdate`, `systemsetup`). Any explicit absolute path (`/usr/bin/python3`, a local script, etc.) can still run arbitrary code as root, and files on disk can change after you read the prompt. Check the resolved login and command before touching the sensor.
+- Each target Mac gets its own Secure Enclave P-256 private key bound to your current fingerprint set, deriving an AES-GCM key via ECDH and HKDF. Encrypted records stay in `~/Library/Application Support/T3 Approve/` (`0700`) and never sync to iCloud.
+- **The target Mac receives its own password over SSH.** The helper verifies the bundled pinned `ed25519` host key, runs `sudo -kS` with a fresh per-run UUID prompt marker, and writes the password only if that exact marker arrives first with zero banner bytes. A compromised target Mac can capture its own password.
+- T3 Code sees neither your password nor command output: it posts the raw command string to loopback and receives only an empty `202 Accepted` (queued for review) or `409 Conflict` (another prompt is open). T3 Approve zeroes its mutable password buffers right after SSH handoff, though macOS UI frameworks may briefly retain copies in memory.
 
-The diagram shows an example deployment. Verify enrollment and remote execution on your own hardware. Use **Forget** and enroll again after password or fingerprint changes.
+If you change a target Mac's password or add/remove a fingerprint on your Mac, click **Forget** in the menu bar icon and set that Mac up again.
