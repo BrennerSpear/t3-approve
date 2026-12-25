@@ -34,7 +34,7 @@ struct Vault: Codable {
     static func unlock(_ target: Target) throws -> Data {
         let context = LAContext()
         context.localizedFallbackTitle = ""
-        context.localizedReason = "Approve the reviewed administrator command on \(target.name)"
+        context.localizedReason = "approve this command on \(target.name)"
         defer { context.invalidate() }
         let record = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file(target)))
         let key = try HardwareKey(dataRepresentation: record.wrappedKey, authenticationContext: context)

@@ -4,6 +4,11 @@ struct Request {
     let target: Target
     let command: String
 
+    // Validation excludes single quotes. Quote every word to suppress shell expansion.
+    var shellCommand: String {
+        command.split(separator: " ").map { "'" + $0 + "'" }.joined(separator: " ")
+    }
+
     // Treat the renderer as untrusted. No shell expansion, sudo flags or relative executables.
     init?(_ input: String, config: Config) {
         guard input.utf8.count <= 360, input.utf8.allSatisfy({ (32...126).contains($0) }) else { return nil }
@@ -22,7 +27,9 @@ struct Request {
         }
         guard text.hasPrefix("sudo ") else { return nil }
         var words = text.dropFirst(5).split(separator: " ").map(String.init)
-        guard let tool = words.first, words.allSatisfy({ $0.range(of: "^[A-Za-z0-9_./:@%+=,-]+$", options: .regularExpression) != nil }) else { return nil }
+        guard let tool = words.first, tool.count > 1, words.allSatisfy({ word in
+            !word.hasPrefix("=") && word.range(of: "^[A-Za-z0-9_./:@%+=,-]+$", options: .regularExpression) != nil
+        }) else { return nil }
         if !tool.hasPrefix("/") {
             let tools = ["id":"/usr/bin/id", "whoami":"/usr/bin/whoami", "ls":"/bin/ls",
                          "launchctl":"/bin/launchctl", "pmset":"/usr/bin/pmset", "defaults":"/usr/bin/defaults",

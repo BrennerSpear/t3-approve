@@ -5,6 +5,7 @@ umask 077
 fail() { echo "$*" >&2; exit 1; }
 [[ -s config.json && -s known_hosts ]] || fail "Create config.json and known_hosts first. See config.example.json, known_hosts.example and AGENTS.md."
 if grep -q '<BASE64_' known_hosts; then fail "Replace example pins with verified SSH host keys."; fi
+ssh-keygen -lf known_hosts >/dev/null || fail "Check the SSH host keys in known_hosts."
 id=${BUNDLE_ID:-com.t3approve.helper}
 [[ "$id" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || fail "Invalid BUNDLE_ID"
 identity=${SIGN_IDENTITY:-}
@@ -70,6 +71,11 @@ fi
 if launchctl print "$domain/$id" >/dev/null 2>&1; then
   [[ -f "$plist" ]] || fail "Another service uses this label."
   launchctl bootout "$domain/$id"
+  for ((i=0; i<50; i++)); do
+    launchctl print "$domain/$id" >/dev/null 2>&1 || break
+    sleep 0.1
+  done
+  if launchctl print "$domain/$id" >/dev/null 2>&1; then fail "Timed out waiting for $id to stop."; fi
 fi
 if [[ -e "$app" ]]; then mv "$app" "$dir/previous.app"; fi
 mv "$stage" "$app"

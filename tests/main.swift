@@ -37,8 +37,11 @@ for (value, id, command) in [
     let request = parse(value)
     precondition(request?.target.id == id && request?.command == command, value)
 }
+let flagged = parse("sudo /bin/ls --flag=value /tmp")
+precondition(flagged?.command == "/bin/ls --flag=value /tmp")
+precondition(flagged?.shellCommand == "'/bin/ls' '--flag=value' '/tmp'")
 precondition(parse(limit) != nil)
-for value in ["", limit + "x", "ssh other sudo id", "ssh -tt -t mini sudo id",
+for value in ["sudo /bin/ls =id", "sudo /", "", limit + "x", "ssh other sudo id", "ssh -tt -t mini sudo id",
     "sudo -S id", "sudo -- id", "sudo -u root id", "sudo id;whoami", "sudo id\n",
     "sudo id | cat", "sudo id $(echo hi)", "sudo id \u{202e}", "sudo ~/foo",
     "sudo id >foo", "ssh -t mini 'sudo id\"", "sudo id <file", "sudo ls *",

@@ -121,7 +121,7 @@ new file mode 100644
 +  const remote = /^ssh (?:-tt? )?([a-z][a-z0-9_-]{0,39}) (['"]?)(.+)\2$/.exec(command);
 +  const text = remote?.[3] ?? command;
 +  if (
-+    !/^sudo (?:\/[A-Za-z0-9_./:@%+=,-]*|id|whoami|ls|launchctl|pmset|defaults|softwareupdate|systemsetup)(?: +[A-Za-z0-9_./:@%+=,-]+)*$/.test(
++    !/^sudo (?:\/[A-Za-z0-9_./:@%+=,-]+|id|whoami|ls|launchctl|pmset|defaults|softwareupdate|systemsetup)(?: +(?!=)[A-Za-z0-9_./:@%+=,-]+)*$/.test(
 +      text,
 +    )
 +  )
@@ -151,7 +151,7 @@ new file mode 100644
 +      type: "error",
 +      title: "Couldn’t reach T3 Approve",
 +      description:
-+        "Open T3 Approve on your Mac and allow local network access, then try again.",
++        "Open T3 Approve on your Mac, allow local network access, and check allowedOrigins in config.json.",
 +    });
 +  }
 +}

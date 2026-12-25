@@ -1,14 +1,31 @@
 import AppKit
 import LocalAuthentication
 
+signal(SIGPIPE, SIG_IGN)
 let config = try Config.bundled()
 let app = NSApplication.shared
 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-var busy = false
+let busyLock = NSLock()
+private var busy = false
+
+func acquire() -> Bool {
+    busyLock.lock()
+    defer { busyLock.unlock() }
+    guard !busy else { return false }
+    busy = true
+    return true
+}
+
+func releaseBusy() {
+    busyLock.lock()
+    busy = false
+    busyLock.unlock()
+}
 
 func dialog(_ title: String, _ detail: String) -> NSAlert {
     app.activate(ignoringOtherApps: true)
     let alert = NSAlert()
+    alert.icon = NSImage(systemSymbolName: "touchid", accessibilityDescription: "T3 Approve")
     alert.messageText = title
     alert.informativeText = detail
     return alert
@@ -39,9 +56,10 @@ func approve(_ request: Request) {
     alert.accessoryView = label
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Use Touch ID")
-    guard alert.runModal() == .alertSecondButtonReturn else { busy = false; return }
+    guard alert.runModal() == .alertSecondButtonReturn else { releaseBusy(); return }
     do {
-        if !FileManager.default.fileExists(atPath: Vault.file(host).path) {
+        let enrolling = !FileManager.default.fileExists(atPath: Vault.file(host).path)
+        if enrolling {
             let setup = dialog("Set up \(host.name)", "Enter the login password for \(host.login). This Mac encrypts it locally with Touch ID. It won’t sync to iCloud.")
             let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 350, height: 26))
             setup.accessoryView = field
@@ -49,7 +67,7 @@ func approve(_ request: Request) {
             setup.addButton(withTitle: "Save and continue")
             setup.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
             guard setup.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty,
-                  !field.stringValue.contains(where: { $0.isNewline }) else { busy = false; return }
+                  !field.stringValue.contains(where: { $0.isNewline }) else { releaseBusy(); return }
             var password = Data(field.stringValue.utf8)
             field.stringValue = ""
             defer { password.resetBytes(in: 0..<password.count) }
@@ -58,46 +76,80 @@ func approve(_ request: Request) {
         item.button?.title = "…"
         DispatchQueue.global().async {
             let message: String
-            do { message = try run(request) }
-            catch { message = "Stopped. " + error.localizedDescription }
+            do {
+                let result = try run(request, launch: { ssh in
+                    // Serialize launch and registration with Quit, including after a slow unlock.
+                    try DispatchQueue.main.sync {
+                        guard !actions.quitting else { throw Failure("Quitting.") }
+                        try ssh.run()
+                        actions.active = ssh
+                        cancelItem.isHidden = false
+                    }
+                })
+                let hint = enrolling && result.status != 0
+                    ? "\n\n(If you mistyped the password, click Forget \(host.name)… in the menu bar and try again.)" : ""
+                message = result.text + hint
+            } catch { message = "Stopped. " + error.localizedDescription }
             DispatchQueue.main.async {
+                actions.active = nil
+                cancelItem.isHidden = true
                 item.button?.title = ""
                 showResult(host, message)
-                busy = false
+                releaseBusy()
             }
         }
     } catch {
         dialog("Setup failed", error.localizedDescription).runModal()
-        busy = false
+        releaseBusy()
     }
 }
 
 func submit(_ request: Request) -> Bool {
-    guard !busy else { return false }
-    busy = true
+    guard acquire() else { return false }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { approve(request) }
     return true
 }
 
-class Actions: NSObject {
+class Actions: NSObject, NSApplicationDelegate {
+    var active: Process?
+    var quitting = false
+
+    @objc func cancelCommand() {
+        if let ssh = active, ssh.isRunning { ssh.terminate() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
+        cancelCommand()
+    }
+
     @objc func test(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? Target,
               let request = Request("ssh \(target.id) sudo /usr/bin/id -u", config: config) else { return }
         _ = submit(request)
     }
     @objc func forget(_ sender: NSMenuItem) {
-        guard !busy, let target = sender.representedObject as? Target else { return }
+        guard let target = sender.representedObject as? Target, acquire() else { return }
+        defer { releaseBusy() }
+        let file = Vault.file(target)
+        func noPassword() { dialog("No saved password for \(target.name).", "").runModal() }
+        guard FileManager.default.fileExists(atPath: file.path) else { return noPassword() }
         let alert = dialog("Forget \(target.name) password?", "You can set it up again at the next approval.")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Forget")
         if alert.runModal() == .alertSecondButtonReturn {
-            do { try FileManager.default.removeItem(at: Vault.file(target)) }
+            do { try FileManager.default.removeItem(at: file) }
+            catch CocoaError.fileNoSuchFile { noPassword() }
             catch { dialog("Couldn’t forget password", error.localizedDescription).runModal() }
         }
     }
 }
 let actions = Actions()
+app.delegate = actions
 let menu = NSMenu()
+let cancelItem = menu.addItem(withTitle: "Cancel running command", action: #selector(Actions.cancelCommand), keyEquivalent: "")
+cancelItem.target = actions
+cancelItem.isHidden = true
 item.button?.image = NSImage(systemSymbolName: "touchid", accessibilityDescription: "T3 Approve")
 item.button?.toolTip = "T3 Approve"
 for target in config.targets {
@@ -110,5 +162,14 @@ for target in config.targets {
 menu.addItem(.separator())
 menu.addItem(withTitle: "Quit T3 Approve", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 item.menu = menu
-let server = try Listener(config: config, accept: submit)
-app.run()
+func startupFailure(_ error: Error) {
+    dialog("T3 Approve couldn’t start", "127.0.0.1:49583 may already be in use. Quit any other copy of T3 Approve and try again.\n\n\(error.localizedDescription)").runModal()
+    app.terminate(nil)
+}
+
+do {
+    let server = try Listener(config: config, accept: submit, onFailure: startupFailure)
+    withExtendedLifetime(server) { app.run() }
+} catch {
+    startupFailure(error)
+}

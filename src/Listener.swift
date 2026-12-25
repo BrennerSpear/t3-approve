@@ -4,16 +4,22 @@ import Foundation
 // One bounded HTTP request per loopback connection. No command output leaves the app.
 final class Listener {
     let listener: NWListener
-    init(config: Config, accept: @escaping (Request) -> Bool) throws {
+    init(config: Config, accept: @escaping (Request) -> Bool, onFailure: @escaping (Error) -> Void) throws {
+        let queue = DispatchQueue(label: "t3approve.listener")
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 49583)
         listener = try NWListener(using: params)
+        listener.stateUpdateHandler = { state in
+            if case .failed(let error) = state {
+                DispatchQueue.main.async { onFailure(error) }
+            }
+        }
         listener.newConnectionHandler = { connection in
-            connection.start(queue: .main)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { connection.cancel() }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 5) { connection.cancel() }
             Self.receive(connection, Data(), config, accept)
         }
-        listener.start(queue: .main)
+        listener.start(queue: queue)
     }
 
     static func receive(_ conn: NWConnection, _ previous: Data, _ config: Config, _ accept: @escaping (Request) -> Bool) {
