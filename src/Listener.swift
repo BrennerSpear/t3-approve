@@ -65,9 +65,17 @@ final class Listener {
                       headers[parts[0].lowercased()] == nil else { return finish() }
                 headers[parts[0].lowercased()] = parts[1].trimmingCharacters(in: .whitespaces)
             }
-            guard headers["host"] == "127.0.0.1:49583", headers["transfer-encoding"] == nil,
-                  let origin = headers["origin"],
-                  config.allowedOrigins.contains(origin) else { return finish() }
+            guard headers["host"] == "127.0.0.1:49583", headers["transfer-encoding"] == nil else { return finish() }
+            let allowOrigin: String
+            if let origin = headers["origin"] {
+                guard config.allowedOrigins.contains(origin) else { return finish() }
+                allowOrigin = origin
+            } else {
+                // T3 Code Desktop (Electron) strips `Origin` on outbound requests from `t3code://app`.
+                // Browsers always attach `Origin` on cross-origin POST and CORS preflight requests.
+                guard config.allowedOrigins.contains("t3code://app") else { return finish() }
+                allowOrigin = "*"
+            }
             let status: String
             if lines.first == "OPTIONS /approve HTTP/1.1" {
                 status = "204 No Content"
@@ -79,9 +87,9 @@ final class Listener {
                 guard body.count == length, let request = Request(String(decoding: body, as: UTF8.self), config: config) else { return finish() }
                 status = accept(request) ? "202 Accepted" : "409 Conflict"
             }
-            let reply = ["HTTP/1.1 " + status, "Access-Control-Allow-Origin: " + origin,
+            let reply = ["HTTP/1.1 " + status, "Access-Control-Allow-Origin: " + allowOrigin,
                 "Access-Control-Allow-Private-Network: true", "Access-Control-Allow-Headers: X-T3-Approve, Content-Type",
-                "Access-Control-Allow-Methods: POST, OPTIONS", "Connection: close", "Content-Length: 0", "", ""]
+                "Access-Control-Allow-Methods: POST, OPTIONS", "Vary: Origin", "Connection: close", "Content-Length: 0", "", ""]
             conn.send(content: Data(reply.joined(separator: "\r\n").utf8), completion: .contentProcessed { _ in finish() })
         }
     }
