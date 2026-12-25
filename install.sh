@@ -4,8 +4,6 @@ cd "$(dirname "$0")"
 umask 077
 fail() { echo "$*" >&2; exit 1; }
 [[ -s config.json && -s known_hosts ]] || fail "Create config.json and known_hosts first. See config.example.json, known_hosts.example and AGENTS.md."
-if grep -q '<BASE64_' known_hosts; then fail "Replace example pins with verified SSH host keys."; fi
-ssh-keygen -lf known_hosts >/dev/null || fail "Check the SSH host keys in known_hosts."
 id=${BUNDLE_ID:-com.t3approve.helper}
 [[ "$id" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || fail "Invalid BUNDLE_ID"
 identity=${SIGN_IDENTITY:-}
@@ -29,22 +27,34 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$stage/Contents/"{MacOS,Resources}
 cp config.json known_hosts "$stage/Contents/Resources/"
+pins="$stage/Contents/Resources/known_hosts"
+if grep -q '<BASE64_' "$pins"; then fail "Replace example pins with verified SSH host keys."; fi
+ssh-keygen -lf "$pins" >/dev/null || fail "Check the SSH host keys in known_hosts."
+awk '
+  !NF || $1 ~ /^#/ { next }
+  $1 ~ /^@|[*?]/ || $2 != "ssh-ed25519" || NF < 3 { exit 1 }
+' "$pins" || fail "Use only exact ssh-ed25519 host pins without markers or wildcards."
 cat > "$dir/main.swift" <<'SWIFT'
 import Foundation
 do {
-    let config = try Config(data: Data(contentsOf: URL(fileURLWithPath: "config.json")))
+    let config = try Config(data: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
     for target in config.targets {
         guard FileManager.default.isReadableFile(atPath: target.identityPath) else {
             throw Failure("Missing SSH identity for " + target.id)
         }
+        print(target.login.split(separator: "@")[1])
     }
 } catch {
-    print("Check config.json:", error)
+    FileHandle.standardError.write(Data("Check config.json: \(error)\n".utf8))
     exit(1)
 }
 SWIFT
 swiftc src/Config.swift "$dir/main.swift" -o "$dir/check"
-"$dir/check"
+hosts=$("$dir/check" "$stage/Contents/Resources/config.json")
+while IFS= read -r host; do
+  # -F alone also matches lines whose key cannot be decoded.
+  ssh-keygen -F "$host" -f "$pins" -l >/dev/null || fail "Missing or invalid SSH host key for $host."
+done <<< "$hosts"
 info="$stage/Contents/Info.plist"
 plutil -create xml1 "$info"
 plutil -insert CFBundleIdentifier -string "$id" "$info"

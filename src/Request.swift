@@ -26,7 +26,9 @@ struct Request {
             }
         }
         guard text.hasPrefix("sudo ") else { return nil }
-        var words = text.dropFirst(5).split(separator: " ").map(String.init)
+        text = text.dropFirst(5)
+        guard text.first != " ", text.last != " " else { return nil }
+        var words = text.split(separator: " ").map(String.init)
         guard let tool = words.first, tool.count > 1, words.allSatisfy({ word in
             !word.hasPrefix("=") && word.range(of: "^[A-Za-z0-9_./:@%+=,-]+$", options: .regularExpression) != nil
         }) else { return nil }

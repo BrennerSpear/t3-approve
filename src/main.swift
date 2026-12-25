@@ -75,27 +75,32 @@ func approve(_ request: Request) {
         }
         item.button?.title = "…"
         DispatchQueue.global().async {
-            let message: String
+            let message: String, warnOnQuit: Bool
             do {
-                let result = try run(request, launch: { ssh in
+                let result = try run(request, launch: { session in
                     // Serialize launch and registration with Quit, including after a slow unlock.
                     try DispatchQueue.main.sync {
                         guard !actions.quitting else { throw Failure("Quitting.") }
-                        try ssh.run()
-                        actions.active = ssh
+                        try session.ssh.run()
+                        actions.active = session
                         cancelItem.isHidden = false
                     }
                 })
-                let hint = enrolling && result.status != 0
-                    ? "\n\n(If you mistyped the password, click Forget \(host.name)… in the menu bar and try again.)" : ""
-                message = result.text + hint
-            } catch { message = "Stopped. " + error.localizedDescription }
+                warnOnQuit = result.outcome == .unconfirmed
+                if enrolling, case .exit(let status) = result.outcome, status != 0 {
+                    message = result.text + "\n\n(If you mistyped the password, click Forget \(host.name)… in the menu bar and try again.)"
+                } else { message = result.text }
+            } catch {
+                message = "Stopped. " + error.localizedDescription
+                warnOnQuit = false
+            }
             DispatchQueue.main.async {
                 actions.active = nil
                 cancelItem.isHidden = true
                 item.button?.title = ""
-                showResult(host, message)
+                if !actions.quitting || warnOnQuit { showResult(host, message) }
                 releaseBusy()
+                if actions.quitting { app.reply(toApplicationShouldTerminate: true) }
             }
         }
     } catch {
@@ -111,16 +116,19 @@ func submit(_ request: Request) -> Bool {
 }
 
 class Actions: NSObject, NSApplicationDelegate {
-    var active: Process?
+    var active: RunSession?
     var quitting = false
 
     @objc func cancelCommand() {
-        if let ssh = active, ssh.isRunning { ssh.terminate() }
+        active?.cancel()
+        cancelItem.isHidden = true
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quitting = true
+        guard active != nil else { return .terminateNow }
         cancelCommand()
+        return .terminateLater
     }
 
     @objc func test(_ sender: NSMenuItem) {
